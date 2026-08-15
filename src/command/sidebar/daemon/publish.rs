@@ -65,6 +65,7 @@ fn snapshots_equal(left: &SidebarSnapshot, right: &SidebarSnapshot) -> bool {
         stale_pane_ids: _,
         collapse_stale: _,
         stale_threshold_secs: _,
+        extras: _,
         agents: _,
         config_version: _,
     } = left;
@@ -86,6 +87,7 @@ fn snapshots_equal(left: &SidebarSnapshot, right: &SidebarSnapshot) -> bool {
         && left.stale_pane_ids == right.stale_pane_ids
         && left.collapse_stale == right.collapse_stale
         && left.stale_threshold_secs == right.stale_threshold_secs
+        && left.extras == right.extras
         && left.agents == right.agents
         && left.config_version == right.config_version
 }
@@ -251,6 +253,7 @@ pub(super) struct TickInput {
     pub(super) pr_statuses: HashMap<PathBuf, PrPathEntry>,
     pub(super) check_statuses: HashMap<PathBuf, CheckPathEntry>,
     pub(super) sleeping_pane_ids: HashSet<String>,
+    pub(super) extras: HashMap<String, HashMap<String, String>>,
 }
 
 /// A state-file write to apply after computing the tick.
@@ -300,6 +303,7 @@ pub(super) fn compute_tick(
         pr_statuses,
         check_statuses,
         sleeping_pane_ids,
+        extras,
     } = input;
 
     // Phase 1: Inactivity detection
@@ -329,7 +333,7 @@ pub(super) fn compute_tick(
 
     // Phase 3: Build snapshot from already-mutated agents. Interruption is
     // known from phase 1, so priority ordering sees the same state clients do.
-    let snapshot = build_snapshot(SnapshotInputs {
+    let mut snapshot = build_snapshot(SnapshotInputs {
         agents,
         tmux_statuses: tmux_state.window_statuses,
         pane_window_ids: tmux_state.pane_window_ids,
@@ -352,6 +356,7 @@ pub(super) fn compute_tick(
         sleeping_pane_ids,
         interrupted_pane_ids: interrupted.clone(),
     });
+    snapshot.extras = extras;
 
     // Phase 4: Determine runtime write side effect
     let runtime_write = if interrupted != *last_interrupted || heartbeat_due {
@@ -431,6 +436,7 @@ mod tests {
             check_statuses: HashMap::new(),
             interrupted_pane_ids: HashSet::new(),
             sleeping_pane_ids: HashSet::new(),
+            extras: HashMap::new(),
             agents: Vec::new(),
             config_version: 0,
         }
@@ -528,6 +534,12 @@ mod tests {
         variants.push(changed);
         let mut changed = original.clone();
         changed.sleeping_pane_ids.insert("%1".into());
+        variants.push(changed);
+        let mut changed = original.clone();
+        changed.extras.insert(
+            "%1".into(),
+            HashMap::from([("price".into(), "$1.00".into())]),
+        );
         variants.push(changed);
         let mut changed = original.clone();
         changed.agents.push(working_agent("%1", 1));
@@ -783,6 +795,7 @@ mod tests {
                     pr_statuses: HashMap::new(),
                     check_statuses: HashMap::new(),
                     sleeping_pane_ids: HashSet::new(),
+                    extras: HashMap::new(),
                 },
                 tracker,
                 last,

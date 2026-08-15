@@ -31,8 +31,9 @@ use observe::{
 use publish::{SocketServer, TickInput, apply_tick_effects, compute_tick};
 use scheduler::{REX_SERVER_GRACE, Scheduler};
 use workers::{
-    GitWorkerPath, GithubWorkerPath, ProjectConfigCache, reload_daemon_config,
-    snapshot_status_cache, spawn_config_watcher, spawn_git_worker, spawn_github_worker,
+    GitWorkerPath, GithubWorkerPath, ProjectConfigCache, extras_by_pane, read_agent_session_ids,
+    reload_daemon_config, snapshot_status_cache, spawn_config_watcher, spawn_extras_worker,
+    spawn_git_worker, spawn_github_worker,
 };
 
 /// Compute the socket path for a multiplexer instance.
@@ -145,7 +146,13 @@ pub fn run() -> Result<()> {
     let (git_cache, git_path_tx) =
         spawn_git_worker(term.clone(), publication_dirty.clone(), wake_tx.clone());
     let (pr_cache, check_cache, github_path_tx) =
-        spawn_github_worker(term.clone(), publication_dirty.clone(), wake_tx);
+        spawn_github_worker(term.clone(), publication_dirty.clone(), wake_tx.clone());
+    let (extras_cache, extras_session_tx) = spawn_extras_worker(
+        term.clone(),
+        publication_dirty.clone(),
+        wake_tx,
+        config.clone(),
+    );
 
     sidebar_store.record_daemon_pid()?;
 
@@ -324,6 +331,7 @@ pub fn run() -> Result<()> {
                 collapse_stale,
                 stale_threshold_secs,
                 git_status_enabled,
+                extras_configured,
             ) = {
                 let cfg = config.lock().unwrap();
                 (
@@ -334,11 +342,26 @@ pub fn run() -> Result<()> {
                     cfg.sidebar.collapse_stale(),
                     cfg.stale_after_secs(),
                     cfg.sidebar.git_status(),
+                    !cfg.sidebar.extras().is_empty(),
                 )
             };
             // Folding is part of the grouped presentation: a flat list shows
             // every agent it carries.
             let collapse_stale = collapse_stale && group_by.is_some();
+            // Nothing configured, nothing to collect: an unused feature costs
+            // neither the state read nor the worker's wakeups.
+            let extras = if extras_configured {
+                let agent_session_ids = read_agent_session_ids(&store, &backend_name, &instance_id);
+                let _ = extras_session_tx.send(agent_session_ids.values().cloned().collect());
+                let collected = extras_cache
+                    .lock()
+                    .ok()
+                    .map(|cache| cache.clone())
+                    .unwrap_or_default();
+                extras_by_pane(&collected, &agent_session_ids)
+            } else {
+                HashMap::new()
+            };
             let now = Instant::now();
             let now_ts = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -363,6 +386,7 @@ pub fn run() -> Result<()> {
                     pr_statuses: snapshot_status_cache(git_status_enabled, &pr_cache),
                     check_statuses: snapshot_status_cache(git_status_enabled, &check_cache),
                     sleeping_pane_ids: tmux_state.prefs.sleeping_panes.clone(),
+                    extras,
                 },
                 &mut inactivity_tracker,
                 &last_interrupted,
