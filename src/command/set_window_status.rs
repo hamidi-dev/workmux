@@ -79,18 +79,25 @@ impl StatusTarget {
     }
 }
 
-pub fn run(cmd: SetWindowStatusCommand) -> Result<()> {
+pub fn run(cmd: SetWindowStatusCommand, session_id: Option<String>) -> Result<()> {
     if status_tracking_disabled() {
         return Ok(());
     }
 
+    let hook = session_id
+        .filter(|id| !id.is_empty())
+        .map(|id| HookInput {
+            session_id: Some(id),
+            ..HookInput::default()
+        })
+        .or_else(read_hook_input);
+
     // Inside a sandbox guest, route through RPC to the host supervisor
     if crate::sandbox::guest::is_sandbox_guest() {
-        return run_via_rpc(cmd);
+        return run_via_rpc(cmd, hook.as_ref());
     }
 
     let config = Config::load(None)?;
-    let hook = read_hook_input();
     let caller = Caller::detect();
     run_for_status_target(hook.as_ref(), |mux, pane_id| {
         let Some(owner) = claim_pane(mux, pane_id, hook.as_ref(), &caller) else {
@@ -415,7 +422,7 @@ fn status_backend_candidates_for(
     backends
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct HookInput {
     session_id: Option<String>,
     transcript_path: Option<String>,
@@ -784,10 +791,17 @@ fn register_via_rpc() -> Result<()> {
         .as_ref()
         .and_then(HookInput::initial_prompt)
         .and_then(normalize_prompt);
-    run_status_via_rpc("register", prompt)
+    run_status_via_rpc(
+        "register",
+        hook.as_ref()
+            .and_then(HookInput::session_id)
+            .map(str::to_string),
+        prompt,
+    )
 }
 
-fn run_via_rpc(cmd: SetWindowStatusCommand) -> Result<()> {
+/// Send a status update via RPC when running inside a sandbox guest.
+fn run_via_rpc(cmd: SetWindowStatusCommand, hook: Option<&HookInput>) -> Result<()> {
     let status = match cmd {
         SetWindowStatusCommand::Working => "working",
         SetWindowStatusCommand::Waiting => "waiting",
@@ -795,18 +809,18 @@ fn run_via_rpc(cmd: SetWindowStatusCommand) -> Result<()> {
         SetWindowStatusCommand::Clear => "clear",
     };
 
-    let hook = read_hook_input();
-    if !guest_claims_pane(hook.as_ref(), false) {
+    if !guest_claims_pane(hook, false) {
         return Ok(());
     }
     // Delegation markers do not cross the RPC boundary, so the guest filters
     // them. Normalizing also bounds the request size; the host applies the
     // capture setting.
-    let prompt = hook
-        .as_ref()
-        .and_then(HookInput::prompt)
-        .and_then(normalize_prompt);
-    run_status_via_rpc(status, prompt)
+    let prompt = hook.and_then(HookInput::prompt).and_then(normalize_prompt);
+    run_status_via_rpc(
+        status,
+        hook.and_then(HookInput::session_id).map(str::to_string),
+        prompt,
+    )
 }
 
 /// Pane owner as tracked inside a sandbox guest.
@@ -884,13 +898,18 @@ fn guest_owner_path() -> Option<std::path::PathBuf> {
     Some(dir.join(format!("status-owner-{:016x}.json", hasher.finish())))
 }
 
-fn run_status_via_rpc(status: &str, prompt: Option<String>) -> Result<()> {
+fn run_status_via_rpc(
+    status: &str,
+    session_id: Option<String>,
+    prompt: Option<String>,
+) -> Result<()> {
     use crate::sandbox::rpc::{RpcClient, RpcRequest, RpcResponse};
 
     let mut client = RpcClient::from_env()?;
     let response = client.call(&RpcRequest::SetStatus {
         status: status.to_string(),
         prompt,
+        session_id,
     })?;
 
     match response {
