@@ -72,6 +72,7 @@ impl TokenId {
                 | TokenId::Window
                 | TokenId::PaneTitle
                 | TokenId::Prompt
+                | TokenId::GitBranch
                 | TokenId::Group
         )
     }

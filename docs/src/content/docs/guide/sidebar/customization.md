@@ -173,7 +173,7 @@ workmux then runs.
 tokens after it form the right segment. The leftmost flex token in the left
 segment absorbs ellipsis-truncation when there isn't enough room. Flex tokens
 are: `{primary}`, `{secondary}`, `{worktree}`, `{project}`, `{session}`,
-`{window}`, `{pane_title}`, `{prompt}`, `{group}`. Other tokens always render at their natural width.
+`{window}`, `{pane_title}`, `{prompt}`, `{git_branch}`, `{group}`. Other tokens always render at their natural width.
 
 When a line has more slack than the flex token needs, the leftover is emitted as
 spaces between the left and right segments, so right-segment tokens like

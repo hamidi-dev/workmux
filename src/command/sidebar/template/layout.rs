@@ -665,6 +665,21 @@ mod tests {
     }
 
     #[test]
+    fn long_git_branch_truncates_before_right_tokens_drop() {
+        let agent = test_agent("foo");
+        let status = GitStatus {
+            branch: Some("feature/a-very-long-branch-name".to_string()),
+            ..Default::default()
+        };
+        let mut ctx = make_git_context(&agent, &status);
+        ctx.elapsed = "5:23".to_string();
+        let text = render_text(&ctx, &tokens("{git_branch} {fill} {elapsed}"), 20);
+        assert!(text.starts_with("feature/"), "{text:?}");
+        assert!(text.contains('…'), "{text:?}");
+        assert!(text.ends_with("5:23"), "{text:?}");
+    }
+
+    #[test]
     fn render_line_drops_right_token_when_narrow() {
         let agent = test_agent("foo");
         let ctx = make_context(&agent);
